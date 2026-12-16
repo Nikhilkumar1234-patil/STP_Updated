@@ -50,9 +50,16 @@ export default function DatasetView() {
       const res = await uploadDatasetFile(file);
       setUploadStatus({
         type: 'success',
-        message: `Successfully processed ${res.total_records} observations! Handled ${res.missing_values_detected_and_imputed} missing values via median imputation. Detected ${res.anomalies_detected} anomalies (${res.anomaly_rate}%).`
+        message: `Successfully processed ${res.total_records} observations! Imputed ${res.missing_values_detected_and_imputed} missing sensor values. The model flagged ${res.anomalies_detected} anomalies (${res.anomaly_rate}%).`
       });
-      loadPreview();
+      setDatasetMeta(current => ({
+        ...current,
+        filename: res.filename,
+        total_observations: res.total_records,
+        total_columns: Object.keys(res.preview?.[0] || {}).length,
+        preview: res.preview || []
+      }));
+      setPreviewPage(0);
     } catch (err) {
       setUploadStatus({
         type: 'error',
@@ -108,8 +115,8 @@ export default function DatasetView() {
           <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
           <div className="leading-relaxed">
             <span className="font-bold text-white">Notice of Synthetic Literature Dataset: </span>
-            The benchmark dataset contains exactly <span className="font-bold text-cyan-300">1,083 observations</span> modeling Karnataka STP facilities (Bengaluru, Mysuru, Mangaluru). 
-            This dataset is calibrated against academic literature survey parameters (CPCB/KSPCB discharge standards) and is synthetically generated for demonstration and validation. It does not contain private or physical plant recordings.
+            The default benchmark contains exactly <span className="font-bold text-cyan-300">1,083 observations</span> modeling Karnataka STP facilities (Bengaluru, Mysuru, Mangaluru).
+            This default dataset is synthetically generated for demonstration and validation. Uploaded datasets are processed separately using the measurements they provide.
           </div>
         </div>
       </div>
@@ -122,16 +129,16 @@ export default function DatasetView() {
           <div>
             <h2 className="text-sm font-bold text-white flex items-center space-x-2">
               <UploadCloud className="w-4 h-4 text-cyan-400" />
-              <span>Upload Wastewater CSV Dataset</span>
+              <span>Upload Wastewater Dataset</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              Supports CSV containing sensor telemetry columns. System automatically verifies columns and cleans data.
+              Supports sensor telemetry CSV files and the Bangalore STP Excel workbook. System validates and cleans the measurements.
             </p>
 
             <div className="mt-4 border-2 border-dashed border-slate-700 hover:border-cyan-400 rounded-2xl p-6 text-center cursor-pointer transition relative group bg-slate-950/40">
               <input 
                 type="file" 
-                accept=".csv"
+                accept=".csv,.xlsx"
                 onChange={handleFileUpload}
                 disabled={uploading}
                 className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
@@ -139,10 +146,10 @@ export default function DatasetView() {
               <div className="flex flex-col items-center">
                 <FileSpreadsheet className="w-10 h-10 text-slate-400 group-hover:text-cyan-400 transition mb-2" />
                 <span className="text-xs font-semibold text-slate-200">
-                  {uploading ? 'Processing & Validating CSV...' : 'Click or Drag & Drop CSV Here'}
+                  {uploading ? 'Processing & Validating Dataset...' : 'Click or Drag & Drop CSV/XLSX Here'}
                 </span>
                 <span className="text-[10px] text-slate-400 mt-1">
-                  Required: pH, DO, Temp, TSS, Turbidity, Flow, COD, BOD, NH3-N, TN
+                  Excel workbook: Date and per-STP COD, BOD, pH, TSS, ammonical nitrogen, and total nitrogen
                 </span>
               </div>
             </div>
@@ -210,7 +217,7 @@ export default function DatasetView() {
               </div>
               <div className="p-2.5 rounded-lg bg-slate-800/40 border border-slate-700/60">
                 <span className="font-bold text-cyan-400 block">Step 2: Clean</span>
-                <span className="text-[11px] text-slate-400">Median imputation for null sensor dropouts.</span>
+                <span className="text-[11px] text-slate-400">Median fill for nulls; zero fallback when a sensor is entirely absent.</span>
               </div>
               <div className="p-2.5 rounded-lg bg-slate-800/40 border border-slate-700/60">
                 <span className="font-bold text-cyan-400 block">Step 3: Normalize</span>
@@ -264,7 +271,7 @@ export default function DatasetView() {
                 <th className="py-2.5 px-3">BOD</th>
                 <th className="py-2.5 px-3">NH3-N</th>
                 <th className="py-2.5 px-3">Total N</th>
-                <th className="py-2.5 px-3">Ground Truth</th>
+                <th className="py-2.5 px-3">Model Result</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-mono text-[11px]">
@@ -298,11 +305,11 @@ export default function DatasetView() {
                     <td className="py-2 px-3 text-slate-200">{row.Total_Nitrogen}</td>
                     <td className="py-2 px-3 font-sans">
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        row.ground_truth_label === 'ABNORMAL'
+                        (row.prediction_label || row.ground_truth_label) === 'ABNORMAL'
                           ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
                           : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                       }`}>
-                        {row.ground_truth_label}
+                        {row.prediction_label || row.ground_truth_label || 'N/A'}
                       </span>
                     </td>
                   </tr>

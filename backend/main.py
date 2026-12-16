@@ -1,12 +1,13 @@
 """
 FastAPI Backend Application for Sewage Treatment Plant (STP) Intelligent Monitoring
 Provides comprehensive REST APIs for real-time telemetry, Isolation Forest ML inference,
-Explainable AI (XAI) diagnostics, plant threshold management, and CSV dataset processing.
+Explainable AI (XAI) diagnostics, plant threshold management, and CSV/XLSX dataset processing.
 """
 
 import os
 import json
 import sqlite3
+import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
@@ -27,6 +28,7 @@ from database import (
 )
 from ml_engine import detector, FEATURE_COLUMNS
 from xai_engine import analyze_anomaly, SENSOR_METADATA
+from dataset_ingestion import parse_bangalore_workbook
 
 app = FastAPI(
     title="STP AI Anomaly Detection & Intelligent Monitoring API",
@@ -541,22 +543,29 @@ def get_dataset_preview():
 
 @app.post("/api/dataset/upload")
 async def upload_dataset(file: UploadFile = File(...)):
-    if not file.filename.endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only CSV files are supported")
-        
+    filename = file.filename or ""
+    extension = os.path.splitext(filename)[1].lower()
+    if extension not in {".csv", ".xlsx"}:
+        raise HTTPException(status_code=400, detail="Only CSV and XLSX files are supported")
+
     content = await file.read()
-    try:
-        df = pd.read_csv(io.StringIO(content.decode("utf-8")))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {str(e)}")
-        
-    # Check required columns
-    missing_features = [col for col in FEATURE_COLUMNS if col not in df.columns]
-    if missing_features:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Uploaded CSV is missing mandatory sensor columns: {', '.join(missing_features)}"
-        )
+    if extension == ".xlsx":
+        try:
+            df = parse_bangalore_workbook(content)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    else:
+        try:
+            df = pd.read_csv(io.StringIO(content.decode("utf-8-sig")))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {str(e)}")
+
+        missing_features = [col for col in FEATURE_COLUMNS if col not in df.columns]
+        if missing_features:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Uploaded CSV is missing mandatory sensor columns: {', '.join(missing_features)}"
+            )
         
     # Data cleaning & missing values imputation
     initial_nulls = int(df[FEATURE_COLUMNS].isnull().sum().sum())
@@ -566,7 +575,9 @@ async def upload_dataset(file: UploadFile = File(...)):
     is_anomaly, anomaly_scores, z_scores_list = detector.predict_batch(clean_df)
     
     # Save uploaded file
-    save_path = os.path.join(os.path.dirname(__file__), "data", f"uploaded_{file.filename}")
+    safe_filename = os.path.basename(filename)
+    stored_filename = safe_filename if extension == ".csv" else f"{safe_filename}.csv"
+    save_path = os.path.join(os.path.dirname(__file__), "data", f"uploaded_{stored_filename}")
     clean_df.to_csv(save_path, index=False)
     
     # Record metadata
@@ -576,26 +587,34 @@ async def upload_dataset(file: UploadFile = File(...)):
     INSERT INTO datasets (filename, upload_time, row_count, normal_count, abnormal_count, anomaly_rate, status, notes)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """, (
-        file.filename,
+        filename,
         datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         len(clean_df),
         int(np.sum(~is_anomaly)),
         int(np.sum(is_anomaly)),
         round(float(np.mean(is_anomaly) * 100.0), 2),
         "PROCESSED_PREDICTED",
-        f"Uploaded CSV with {initial_nulls} missing values imputed"
+        f"Uploaded {extension[1:].upper()} with {initial_nulls} missing values imputed"
     ))
     conn.commit()
     conn.close()
     
+    preview_df = clean_df.head(25).copy()
+    preview_df["prediction_label"] = [
+        "ABNORMAL" if flag else "NORMAL" for flag in is_anomaly[:len(preview_df)]
+    ]
+    preview_df["anomaly_score"] = [
+        round(float(score), 4) for score in anomaly_scores[:len(preview_df)]
+    ]
+
     return {
         "status": "SUCCESS",
-        "filename": file.filename,
+        "filename": filename,
         "total_records": len(clean_df),
         "missing_values_detected_and_imputed": initial_nulls,
         "anomalies_detected": int(np.sum(is_anomaly)),
         "anomaly_rate": round(float(np.mean(is_anomaly) * 100.0), 2),
-        "preview": clean_df.head(25).to_dict(orient="records")
+        "preview": preview_df.to_dict(orient="records")
     }
 
 @app.get("/api/dataset/sample/download")

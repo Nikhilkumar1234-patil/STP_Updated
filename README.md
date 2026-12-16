@@ -75,7 +75,8 @@ The system includes a pre-generated simulated research dataset of **1,083 observ
 - Saved at: `backend/data/sample_stp_sensor_data_1083.csv`
 - Includes normal operations (~91.8%) and simulated fault scenarios (~8.2%).
 - Fully downloadable in CSV format from the Dataset Management view.
-- Supports uploading custom CSV files for automated ingestion and inference.
+- Supports uploading custom sensor CSV files and the Bangalore STP `.xlsx` workbook for automated ingestion and inference. The workbook expands to one reading per STP per date (1,382 dates across nine STPs). Its six measured water-quality parameters are used; DO, process temperature, turbidity, and flow are unavailable in the workbook and are imputed by the ML pipeline (median where possible, zero when an entire feature is absent), not presented as source measurements.
+- The persisted Isolation Forest model is trained on the workbook's 12,438 normalized plant-day readings and is loaded automatically when the backend starts.
 
 *Notice: All sample data is synthetically simulated for research validation and does not represent confidential raw recordings.*
 
